@@ -2,7 +2,7 @@
 
 This is a single-GPU inference engine for Llama-architecture models. It seats waiting requests when the page pool can hold the request's prompt and its token budget, and computes every admitted request's next token in one batched forward pass.
 
-The engine is a library, not a server. There are no threads or networking; a caller submits requests, calls `step()` to advance running requests by one token, and decides what to do with the tokens that return. Requests arrive as token ids, so the caller also handles tokenization.
+The engine is a library, not a server, so there's no threads or networking; a caller submits requests, calls `step()` to advance running requests by one token, and decides what to do with the tokens that return. Requests arrive as token ids, so the caller also handles tokenization.
 
 Python (on the CPU) handles scheduling and memory bookkeeping, and the model math runs on the GPU in PyTorch and Triton. The two halves communicate through the page tables.
 
@@ -10,7 +10,7 @@ For the sake of learning, every path is checked against Hugging Face as a refere
 
 ## Scope
 
-**Models**: Llama-architecture decoder-only models; the engine runs SmolLM2-135M and SmolLM2-1.7B. The 135M is small enough to check on CPU and the 1.7B is large enough to show how ~~bad~~ good my kernels are. It also uses full multi-head attention, so its KV cache is big per token.
+**Models**: Llama-architecture decoder-only models; the engine runs SmolLM2-135M and SmolLM2-1.7B. The 135M is small enough to check on CPU and the 1.7B is large enough to show how ~~bad~~ good my kernels are. It also uses full multi-head attention, so its KV cache is pretty big per token.
 
 **Hardware**: a single RTX 3070 (Ampere, 8GB) under WSL2, so bf16 tensor cores and no FP8 :(
 
