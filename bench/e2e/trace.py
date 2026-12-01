@@ -319,7 +319,8 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--model", default="HuggingFaceTB/SmolLM2-135M")
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--dtype", default="float32", choices=("float32", "bfloat16"))
+    # None picks bf16 on CUDA and fp32 on CPU. Serving benches hardcode bf16; this matches them on GPU.
+    parser.add_argument("--dtype", default=None, choices=("float32", "bfloat16"))
     parser.add_argument("--max-batch", type=int, default=8)
     parser.add_argument("--pages", type=int, default=128)
     parser.add_argument("--block-size", type=int, default=16)
@@ -335,8 +336,9 @@ def main(argv=None):
         return
     if args.trace is None:
         parser.error("give a trace path to replay, or --poisson --out to only write one")
+    dtype = args.dtype if args.dtype is not None else ("bfloat16" if args.device == "cuda" else "float32")
     items = read_trace(args.trace)
-    engine = build_engine(args.model, args.device, args.dtype, args.max_batch, args.pages, args.block_size)
+    engine = build_engine(args.model, args.device, dtype, args.max_batch, args.pages, args.block_size)
     summary, _ = replay(engine, items, abort_ids=args.abort)
     text = json.dumps(summary, indent=2)
     print(text)

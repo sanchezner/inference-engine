@@ -1,0 +1,563 @@
+{
+  "part": "engine-sync",
+  "baseline_file": "bench/results/2026-11-27-engine-burst.json",
+  "date": "2026-12-01",
+  "host": "WSL2",
+  "command": "make bench-engine-graph",
+  "methodology": "Open-loop burst through EngineCore on CUDA bf16, greedy. A case is 128-token prompts, 32 new tokens, block size 16. Every request arrives at t=0. max_batch equals the case batch. When no request is decoding, a step scores at most 32 prompt tokens as a fresh prefill. A prefill that samples a token stops admission, so the next step decodes that token before the next prefill. Once any request is decoding, waiters take free seats without launching, and at most one unfinished prompt takes one token through that decode batch, so a gather of a later chunk never runs after the token is stamped. Graphs off is the eager decode forward. Graphs on passes DecodeGraphs into that forward. On a replay, the CPU books the next block table while that graph runs, and seats a waiter into a seat that is already free. The token read is the join: a finish, and a seat that finish frees, are decided after it. The forward for a seat taken there still waits until after that read. The previous fill run, which still had an eager reserved-page device read, is bench/results/2026-12-01-engine-fill.json. Batch-8 inter-token p99 must still beat the fill-prefill gap in bench/results/2026-11-27-engine-burst.json. The pool is one spare page per request past the final length, and at least 32 pages, so a table-width bucket is not clipped by a tiny pool and the run does not preempt. One warmup replay per mode is discarded. It also captures the graphs: the ramp decodes at each bucketed batch, the first of those already spans nine pages, which buckets to 16, and the run never reaches a wider bucket. 5 timed replays follow on the same pool and the same runner. Decode tokens/s is batch / inter-token p50. The requests share each decode step, so that p50 is the step. p50 is nearest-rank over one replay. The reported value is the median of those p50s, with the min and max. The ceiling is decode_step_bytes at context 143, the cached length before the middle decode step, over the median copy in bench/results/2026-10-31-bandwidth.json. Context at the first decode is the prompt length; at the last it is the prompt plus the new tokens, minus one. The trace is one decode step after every remaining seat is decoding. It is one engine step, with no extra timer sync inside the profiled region. Device-to-host copies are chrome events whose name contains DtoH. The intended copy is the one pageable read of the batch's token ids. Finish reasons are decided on the host from those ids, so there is no second device read for finished flags. The reserved-page check is also host-side: pages were reserved before the forward, so neither path reads a device bool. Each trace has one cudaDeviceSynchronize. It is on both paths and does not grow with the batch. A prefill token is read on its own, because finishing it frees a seat before the next admission. Clocks are not locked. The card also drives the display. Host is WSL2. HTTP is not in these numbers.",
+  "model": "HuggingFaceTB/SmolLM2-1.7B",
+  "model_revision": "effd688a12921b4cc83e3312b6feb579f70f9c71",
+  "dtype": "bfloat16",
+  "device": "cuda",
+  "block_size": 16,
+  "prompt_len": 128,
+  "max_tokens": 32,
+  "prefill_budget": 32,
+  "seed": 0,
+  "reps": 5,
+  "warmup_discarded": 1,
+  "bandwidth_source": "bench/results/2026-10-31-bandwidth.json",
+  "bandwidth_median_bytes_per_s": 378672307987.7489,
+  "environment": {
+    "host": "WSL2",
+    "python": "3.14.4",
+    "torch": "2.14.1+cu132",
+    "triton": "3.8.0",
+    "cuda_build": "13.2",
+    "cuda_available": true,
+    "gpu": "NVIDIA GeForce RTX 3070",
+    "gpu_total_bytes": 8589279232,
+    "sm_count": 46,
+    "nsight_systems": true,
+    "nsight_compute": true,
+    "nvidia_smi": {
+      "ok": true,
+      "name": "NVIDIA GeForce RTX 3070",
+      "driver_version": "610.88",
+      "memory.total": "8192",
+      "pstate": "P2",
+      "clocks.sm": "1980",
+      "clocks.mem": "6801",
+      "clocks.max.sm": "2130",
+      "clocks.max.mem": "7001",
+      "power.draw": "161.03",
+      "utilization.gpu": "79"
+    },
+    "compute_apps": {
+      "ok": true,
+      "apps": [
+        "7620, [Not Found], [N/A]"
+      ]
+    },
+    "git": {
+      "ok": true,
+      "sha": "9a69995ef005a73b6168c911412eaa1cf7302596",
+      "dirty": true
+    }
+  },
+  "nvidia_smi_under_load": {
+    "ok": true,
+    "name": "NVIDIA GeForce RTX 3070",
+    "driver_version": "610.88",
+    "memory.total": "8192",
+    "pstate": "P2",
+    "clocks.sm": "1980",
+    "clocks.mem": "6801",
+    "clocks.max.sm": "2130",
+    "clocks.max.mem": "7001",
+    "power.draw": "150.41",
+    "utilization.gpu": "94"
+  },
+  "nvidia_smi_after": {
+    "ok": true,
+    "name": "NVIDIA GeForce RTX 3070",
+    "driver_version": "610.88",
+    "memory.total": "8192",
+    "pstate": "P2",
+    "clocks.sm": "1980",
+    "clocks.mem": "6801",
+    "clocks.max.sm": "2130",
+    "clocks.max.mem": "7001",
+    "power.draw": "151.65",
+    "utilization.gpu": "29"
+  },
+  "baseline_batch8_itl_p99_s": 0.050779842999872926,
+  "cases": [
+    {
+      "batch": 1,
+      "pages": 32,
+      "context_start": 128,
+      "context_mid": 143,
+      "context_end": 159,
+      "ceiling_tokens_per_s": 109.73236012705254,
+      "graphs_captured": 1,
+      "tokens_equal": true,
+      "off": {
+        "itl_p50_s": {
+          "median": 0.022822890000043117,
+          "min": 0.02017126600003394,
+          "max": 0.02400921600019501
+        },
+        "itl_p99_s": {
+          "median": 0.038440801999968244,
+          "min": 0.03186017300004096,
+          "max": 0.04106290000027002
+        },
+        "ttft_p50_s": {
+          "median": 0.162790404000134,
+          "min": 0.14367457200023637,
+          "max": 0.205049802999838
+        },
+        "elapsed_s": {
+          "median": 0.866390833999958,
+          "min": 0.8556376579999778,
+          "max": 0.9446703329999764
+        },
+        "decode_tokens_per_s": 43.815660505663864,
+        "gaps": {
+          "first_max_s": {
+            "median": 0.023738274999686837,
+            "min": 0.017465954000272177,
+            "max": 0.029732950999914465
+          },
+          "later_p50_s": {
+            "median": 0.020945621999999275,
+            "min": 0.02017126600003394,
+            "max": 0.022715226999935112
+          },
+          "later_p99_s": {
+            "median": 0.038440801999968244,
+            "min": 0.03186017300004096,
+            "max": 0.04106290000027002
+          }
+        },
+        "runs": [
+          {
+            "itl_p50_s": 0.020945621999999275,
+            "itl_p99_s": 0.038440801999968244,
+            "ttft_p50_s": 0.14367457200023637,
+            "elapsed_s": 0.8616217879998658,
+            "decode_tokens_per_s": 47.74267386282607,
+            "gaps": {
+              "first_max_s": 0.01932708399999683,
+              "later_p50_s": 0.020945621999999275,
+              "later_p99_s": 0.038440801999968244
+            }
+          },
+          {
+            "itl_p50_s": 0.022822890000043117,
+            "itl_p99_s": 0.04106290000027002,
+            "ttft_p50_s": 0.205049802999838,
+            "elapsed_s": 0.9446703329999764,
+            "decode_tokens_per_s": 43.815660505663864,
+            "gaps": {
+              "first_max_s": 0.029732950999914465,
+              "later_p50_s": 0.022715226999935112,
+              "later_p99_s": 0.04106290000027002
+            }
+          },
+          {
+            "itl_p50_s": 0.02017126600003394,
+            "itl_p99_s": 0.03933554800005368,
+            "ttft_p50_s": 0.15210770299972864,
+            "elapsed_s": 0.8556376579999778,
+            "decode_tokens_per_s": 49.57547037445828,
+            "gaps": {
+              "first_max_s": 0.017465954000272177,
+              "later_p50_s": 0.02017126600003394,
+              "later_p99_s": 0.03933554800005368
+            }
+          },
+          {
+            "itl_p50_s": 0.023738274999686837,
+            "itl_p99_s": 0.03186017300004096,
+            "ttft_p50_s": 0.16834727700006624,
+            "elapsed_s": 0.8685728780001227,
+            "decode_tokens_per_s": 42.126060129187664,
+            "gaps": {
+              "first_max_s": 0.023738274999686837,
+              "later_p50_s": 0.0225291050001033,
+              "later_p99_s": 0.03186017300004096
+            }
+          },
+          {
+            "itl_p50_s": 0.02400921600019501,
+            "itl_p99_s": 0.032397765000041545,
+            "ttft_p50_s": 0.162790404000134,
+            "elapsed_s": 0.866390833999958,
+            "decode_tokens_per_s": 41.650672807969976,
+            "gaps": {
+              "first_max_s": 0.02547586999980922,
+              "later_p50_s": 0.02034762800030876,
+              "later_p99_s": 0.032397765000041545
+            }
+          }
+        ],
+        "fraction_of_ceiling": 0.3992957087128385
+      },
+      "on": {
+        "itl_p50_s": {
+          "median": 0.011093230999904335,
+          "min": 0.010971423000228242,
+          "max": 0.011158549000356288
+        },
+        "itl_p99_s": {
+          "median": 0.012139698000282806,
+          "min": 0.01163712499965186,
+          "max": 0.012801816999854054
+        },
+        "ttft_p50_s": {
+          "median": 0.17300327100019786,
+          "min": 0.1591652460001569,
+          "max": 0.2147951289998673
+        },
+        "elapsed_s": {
+          "median": 0.5157204169995566,
+          "min": 0.5039314660002674,
+          "max": 0.5630882959999326
+        },
+        "decode_tokens_per_s": 90.14506233653871,
+        "gaps": {
+          "first_max_s": {
+            "median": 0.011155277999932878,
+            "min": 0.010526362999826233,
+            "max": 0.011668894000194996
+          },
+          "later_p50_s": {
+            "median": 0.011069987000155379,
+            "min": 0.010905990000082966,
+            "max": 0.011158549000356288
+          },
+          "later_p99_s": {
+            "median": 0.012139698000282806,
+            "min": 0.01163712499965186,
+            "max": 0.012801816999854054
+          }
+        },
+        "runs": [
+          {
+            "itl_p50_s": 0.011093230999904335,
+            "itl_p99_s": 0.012801816999854054,
+            "ttft_p50_s": 0.2147951289998673,
+            "elapsed_s": 0.5630882959999326,
+            "decode_tokens_per_s": 90.14506233653871,
+            "gaps": {
+              "first_max_s": 0.011668894000194996,
+              "later_p50_s": 0.011046695999993972,
+              "later_p99_s": 0.012801816999854054
+            }
+          },
+          {
+            "itl_p50_s": 0.011158549000356288,
+            "itl_p99_s": 0.01163712499965186,
+            "ttft_p50_s": 0.19160906400020394,
+            "elapsed_s": 0.5362526339999931,
+            "decode_tokens_per_s": 89.61738663047232,
+            "gaps": {
+              "first_max_s": 0.010954161999961798,
+              "later_p50_s": 0.011158549000356288,
+              "later_p99_s": 0.01163712499965186
+            }
+          },
+          {
+            "itl_p50_s": 0.011133126999993692,
+            "itl_p99_s": 0.012352632000329322,
+            "ttft_p50_s": 0.1591652460001569,
+            "elapsed_s": 0.504273178999938,
+            "decode_tokens_per_s": 89.8220239471414,
+            "gaps": {
+              "first_max_s": 0.010526362999826233,
+              "later_p50_s": 0.011133126999993692,
+              "later_p99_s": 0.012352632000329322
+            }
+          },
+          {
+            "itl_p50_s": 0.010971423000228242,
+            "itl_p99_s": 0.011934225000004517,
+            "ttft_p50_s": 0.17300327100019786,
+            "elapsed_s": 0.5157204169995566,
+            "decode_tokens_per_s": 91.1458796164542,
+            "gaps": {
+              "first_max_s": 0.011634122000032221,
+              "later_p50_s": 0.010905990000082966,
+              "later_p99_s": 0.011934225000004517
+            }
+          },
+          {
+            "itl_p50_s": 0.01108964399963952,
+            "itl_p99_s": 0.012139698000282806,
+            "ttft_p50_s": 0.15938479400028882,
+            "elapsed_s": 0.5039314660002674,
+            "decode_tokens_per_s": 90.17422020332718,
+            "gaps": {
+              "first_max_s": 0.011155277999932878,
+              "later_p50_s": 0.011069987000155379,
+              "later_p99_s": 0.012139698000282806
+            }
+          }
+        ],
+        "fraction_of_ceiling": 0.8214993483432338
+      },
+      "trace": {
+        "off": {
+          "syncs": {
+            "cudaDeviceSynchronize": 1,
+            "cudaStreamSynchronize": 3
+          },
+          "device_to_host": {
+            "Memcpy DtoH (Device -> Pageable)": 1
+          },
+          "device_to_host_count": 1
+        },
+        "on": {
+          "syncs": {
+            "cudaDeviceSynchronize": 1,
+            "cudaStreamSynchronize": 2
+          },
+          "device_to_host": {
+            "Memcpy DtoH (Device -> Pageable)": 1
+          },
+          "device_to_host_count": 1
+        }
+      }
+    },
+    {
+      "batch": 8,
+      "pages": 88,
+      "context_start": 128,
+      "context_mid": 143,
+      "context_end": 159,
+      "ceiling_tokens_per_s": 830.4888665116754,
+      "graphs_captured": 6,
+      "tokens_equal": true,
+      "off": {
+        "itl_p50_s": {
+          "median": 0.019920806000300217,
+          "min": 0.019412396999996417,
+          "max": 0.020151778000126797
+        },
+        "itl_p99_s": {
+          "median": 0.041209969999727036,
+          "min": 0.03780047200007175,
+          "max": 0.042357263999747374
+        },
+        "ttft_p50_s": {
+          "median": 11.742075262999606,
+          "min": 11.450172421999923,
+          "max": 11.83880656600013
+        },
+        "elapsed_s": {
+          "median": 21.920528792999903,
+          "min": 21.818378350999865,
+          "max": 22.3554263609999
+        },
+        "decode_tokens_per_s": 401.5901766163194,
+        "gaps": {
+          "first_max_s": {
+            "median": 0.037991915000020526,
+            "min": 0.02625688399984938,
+            "max": 0.04313370199997735
+          },
+          "later_p50_s": {
+            "median": 0.019920806000300217,
+            "min": 0.019412396999996417,
+            "max": 0.020128339000166307
+          },
+          "later_p99_s": {
+            "median": 0.04110820799996873,
+            "min": 0.03780047200007175,
+            "max": 0.042357263999747374
+          }
+        },
+        "runs": [
+          {
+            "itl_p50_s": 0.020151778000126797,
+            "itl_p99_s": 0.03780047200007175,
+            "ttft_p50_s": 11.450172421999923,
+            "elapsed_s": 22.3554263609999,
+            "decode_tokens_per_s": 396.9873030533417,
+            "gaps": {
+              "first_max_s": 0.03490544799979034,
+              "later_p50_s": 0.020128339000166307,
+              "later_p99_s": 0.03780047200007175
+            }
+          },
+          {
+            "itl_p50_s": 0.020098496999708004,
+            "itl_p99_s": 0.038533773999915866,
+            "ttft_p50_s": 11.83880656600013,
+            "elapsed_s": 21.818378350999865,
+            "decode_tokens_per_s": 398.0397141197287,
+            "gaps": {
+              "first_max_s": 0.037991915000020526,
+              "later_p50_s": 0.020080868999684753,
+              "later_p99_s": 0.038533773999915866
+            }
+          },
+          {
+            "itl_p50_s": 0.01968936900038898,
+            "itl_p99_s": 0.042357263999747374,
+            "ttft_p50_s": 11.660320643999967,
+            "elapsed_s": 21.843505411000024,
+            "decode_tokens_per_s": 406.310633918332,
+            "gaps": {
+              "first_max_s": 0.02625688399984938,
+              "later_p50_s": 0.019682107999869913,
+              "later_p99_s": 0.042357263999747374
+            }
+          },
+          {
+            "itl_p50_s": 0.019920806000300217,
+            "itl_p99_s": 0.041627742999935435,
+            "ttft_p50_s": 11.742075262999606,
+            "elapsed_s": 22.13003638300006,
+            "decode_tokens_per_s": 401.5901766163194,
+            "gaps": {
+              "first_max_s": 0.04174114399984319,
+              "later_p50_s": 0.019920806000300217,
+              "later_p99_s": 0.04131433400016249
+            }
+          },
+          {
+            "itl_p50_s": 0.019412396999996417,
+            "itl_p99_s": 0.041209969999727036,
+            "ttft_p50_s": 11.775015833999987,
+            "elapsed_s": 21.920528792999903,
+            "decode_tokens_per_s": 412.1077886466816,
+            "gaps": {
+              "first_max_s": 0.04313370199997735,
+              "later_p50_s": 0.019412396999996417,
+              "later_p99_s": 0.04110820799996873
+            }
+          }
+        ],
+        "fraction_of_ceiling": 0.48355877220019744
+      },
+      "on": {
+        "itl_p50_s": {
+          "median": 0.011528015999829222,
+          "min": 0.011437446999934764,
+          "max": 0.011538926999946852
+        },
+        "itl_p99_s": {
+          "median": 0.012465237000014895,
+          "min": 0.012361155000235158,
+          "max": 0.012721261000024242
+        },
+        "ttft_p50_s": {
+          "median": 5.596580863999861,
+          "min": 5.573984652000036,
+          "max": 5.62540526399971
+        },
+        "elapsed_s": {
+          "median": 10.70413140599976,
+          "min": 10.661087456000132,
+          "max": 10.7507631389999
+        },
+        "decode_tokens_per_s": 693.9615628672369,
+        "gaps": {
+          "first_max_s": {
+            "median": 0.012873025999851961,
+            "min": 0.01230140300003768,
+            "max": 0.013591737999831821
+          },
+          "later_p50_s": {
+            "median": 0.0115227070000401,
+            "min": 0.011437446999934764,
+            "max": 0.011529401000188955
+          },
+          "later_p99_s": {
+            "median": 0.01239898599942535,
+            "min": 0.012338730999545078,
+            "max": 0.012443321000318974
+          }
+        },
+        "runs": [
+          {
+            "itl_p50_s": 0.011538926999946852,
+            "itl_p99_s": 0.012468094999803725,
+            "ttft_p50_s": 5.6073874139997315,
+            "elapsed_s": 10.701788478999788,
+            "decode_tokens_per_s": 693.3053653980867,
+            "gaps": {
+              "first_max_s": 0.012873025999851961,
+              "later_p50_s": 0.0115227070000401,
+              "later_p99_s": 0.012433499000053416
+            }
+          },
+          {
+            "itl_p50_s": 0.011536165000052279,
+            "itl_p99_s": 0.012361155000235158,
+            "ttft_p50_s": 5.594847575000131,
+            "elapsed_s": 10.661087456000132,
+            "decode_tokens_per_s": 693.4713572459953,
+            "gaps": {
+              "first_max_s": 0.01230140300003768,
+              "later_p50_s": 0.011529401000188955,
+              "later_p99_s": 0.012361155000235158
+            }
+          },
+          {
+            "itl_p50_s": 0.011437446999934764,
+            "itl_p99_s": 0.012721261000024242,
+            "ttft_p50_s": 5.596580863999861,
+            "elapsed_s": 10.70413140599976,
+            "decode_tokens_per_s": 699.4567931152494,
+            "gaps": {
+              "first_max_s": 0.013591737999831821,
+              "later_p50_s": 0.011437446999934764,
+              "later_p99_s": 0.012443321000318974
+            }
+          },
+          {
+            "itl_p50_s": 0.011479814999802329,
+            "itl_p99_s": 0.012465237000014895,
+            "ttft_p50_s": 5.62540526399971,
+            "elapsed_s": 10.71645427500016,
+            "decode_tokens_per_s": 696.8753416442471,
+            "gaps": {
+              "first_max_s": 0.013585216000137734,
+              "later_p50_s": 0.011463674999504292,
+              "later_p99_s": 0.012338730999545078
+            }
+          },
+          {
+            "itl_p50_s": 0.011528015999829222,
+            "itl_p99_s": 0.01242488299976685,
+            "ttft_p50_s": 5.573984652000036,
+            "elapsed_s": 10.7507631389999,
+            "decode_tokens_per_s": 693.9615628672369,
+            "gaps": {
+              "first_max_s": 0.01242488299976685,
+              "later_p50_s": 0.011525902999892423,
+              "later_p99_s": 0.01239898599942535
+            }
+          }
+        ],
+        "fraction_of_ceiling": 0.8356061000337094
+      },
+      "trace": {
+        "off": {
+          "syncs": {
+            "cudaDeviceSynchronize": 1,
+            "cudaStreamSynchronize": 3
+          },
+          "device_to_host": {
+            "Memcpy DtoH (Device -> Pageable)": 1
+          },
+          "device_to_host_count": 1
+        },
+        "on": {
+          "syncs": {
+            "cudaDeviceSynchronize": 1,
+            "cudaStreamSynchronize": 2
+          },
+          "device_to_host": {
+            "Memcpy DtoH (Device -> Pageable)": 1
+          },
+          "device_to_host_count": 1
+        }
+      }
+    }
+  ]
+}
