@@ -631,13 +631,12 @@ def _a_preempted_request_can_stand_past_the_cap():
 
 
 def _a_budget_above_the_prompt_matches_the_uncapped_steps():
+    # A budget above every prompt still splits beside decode, so steps may differ; tokens must not.
     reqs = [
         Request("grow", (1,), max_new_tokens=4),
         Request("hold", (2, 2), max_new_tokens=2),
     ]
-    bare = _steps(_engine(_pool(8, 4), max_batch=2), reqs)
-    capped = _steps(_engine(_pool(8, 4), max_batch=2, prefill_budget=50), reqs)
-    assert bare == capped
+    assert _run(reqs, pages=8, margin=1, prefill_budget=50) == _run(reqs, pages=8, margin=1)
 
 
 def _a_chunk_emits_nothing_until_the_prompt_is_scored():
@@ -664,23 +663,26 @@ def _a_chunk_emits_nothing_until_the_prompt_is_scored():
 
 
 def _a_sampled_prefill_stops_admission():
-    # a finishes inside the budget. b waits even though tokens and a seat remain.
+    # Two short prompts with a budget share seats; one prompt token rides each fused step.
     pool = _pool(16, 4)
     engine = _engine(pool, max_batch=2, prefill_budget=6)
     engine.add_request(Request("a", (1, 1, 1, 1), max_new_tokens=1))
     engine.add_request(Request("b", (2, 2, 2, 2), max_new_tokens=1))
+    assert engine.step() == []
+    assert engine.stats().requests_running == 2
+    assert {slot.request_id: len(slot.written) for slot in engine._running} == {"a": 1, "b": 0}
+    for _ in range(2):
+        assert engine.step() == []
     first = engine.step()
     assert [(out.request_id, out.finish_reason) for out in first] == [("a", "length")]
-    assert engine.stats().requests_running == 0
-    assert engine.stats().requests_waiting == 1
-    assert engine.stats().pending_prefill_tokens == 4
+    assert engine.stats().requests_running == 1
+    # a is gone; b still holds its seat with nothing scored, so the next step finishes it alone.
     second = engine.step()
-    assert [(out.request_id, out.token_id, out.finish_reason) for out in second] == [(
-        "b", (2 + 1) % VOCAB, "length",
-    )]
+    assert [(out.request_id, out.finish_reason) for out in second] == [("b", "length")]
     assert engine.stats().blocks_free == 16
     _conserved(pool, engine)
 
+    # Without a budget, a whole prefill that samples leaves the next waiter for the following step.
     bare = _engine(_pool(16, 4), max_batch=2)
     bare.add_request(Request("a", (1, 2), max_new_tokens=4))
     bare.add_request(Request("b", (3, 4), max_new_tokens=3))
@@ -694,7 +696,7 @@ def _a_sampled_prefill_stops_admission():
 
 
 def _a_partial_chunk_still_shares_the_step():
-    # chat is already decoding. long's chunk does not sample, so it still rides this step.
+    # chat is already decoding. long's next prompt token rides that decode batch, so the gap stays a decode.
     pool = _pool(16, 4)
     engine = _engine(pool, max_batch=2, prefill_budget=4)
     engine.add_request(Request("chat", (1,), max_new_tokens=4))
@@ -706,13 +708,13 @@ def _a_partial_chunk_still_shares_the_step():
     assert engine.stats().requests_waiting == 0
     running = {slot.request_id: slot for slot in engine._running}
     assert running["long"].last_token is None
-    assert len(running["long"].written) == 4
-    assert engine.stats().pending_prefill_tokens == 4
+    assert len(running["long"].written) == 1
+    assert engine.stats().pending_prefill_tokens == 7
     _conserved(pool, engine)
 
 
 def _decode_continues_during_a_chunked_prefill():
-    # chat is already generating. long is scored 3 tokens at a time and must not skip chat's turns.
+    # chat is already generating. long takes one prompt token per decode step and must not skip chat's turns.
     pool = _pool(16, 4)
     engine = _engine(pool, max_batch=2, prefill_budget=3)
     engine.add_request(Request("chat", (1,), max_new_tokens=8))
@@ -723,7 +725,7 @@ def _decode_continues_during_a_chunked_prefill():
     chat = [2]
     long_tokens = []
     saw_long_waiting_on_its_prompt = False
-    for _ in range(24):
+    for _ in range(40):
         outs = engine.step()
         long_scoring = any(slot.request_id == "long" and slot.last_token is None for slot in engine._running)
         if long_scoring:

@@ -34,8 +34,10 @@ BLOCK_SIZE = 16
 SEED = 0
 WARMUP = 1
 REPS = 5
+# Cap when nobody is decoding. Beside a decode, each unfinished prompt takes one token in that batch.
+PREFILL_BUDGET = 32
 BANDWIDTH_FILE = "bench/results/2026-10-31-bandwidth.json"
-BASELINE_FILE = "bench/results/2026-11-27-engine-overlap.json"
+BASELINE_FILE = "bench/results/2026-11-27-engine-burst.json"
 
 
 def _methodology(args) -> str:
@@ -44,15 +46,16 @@ def _methodology(args) -> str:
         "Open-loop burst through EngineCore on CUDA bf16, greedy. "
         f"A case is {args.prompt_len}-token prompts, {args.max_tokens} new tokens, block size {args.block_size}. "
         "Every request arrives at t=0. max_batch equals the case batch. "
+        f"When no request is decoding, a step scores at most {args.prefill_budget} prompt tokens as a fresh prefill. "
         "A prefill that samples a token stops admission, so the next step decodes that token before the next prefill. "
-        "A chunk that has not sampled can still share the step. "
+        "Once any request is decoding, waiters take free seats without launching, and at most one unfinished prompt "
+        "takes one token through that decode batch, so a gather of a later chunk never runs after the token is stamped. "
         "Graphs off is the eager decode forward. Graphs on passes DecodeGraphs into that forward. "
         "On a replay, the CPU books the next block table while that graph runs, and seats a waiter "
         "into a seat that is already free. The token read is the join: a finish, and a seat that finish "
-        "frees, are decided after it. The forward for a seat taken there still waits until after that read, "
-        "and stops once one of those prefills samples. "
-        f"The previous burst, which seated every request in the first step, is {BASELINE_FILE}. "
-        "There the batch-8 inter-token p99 is that first gap. "
+        "frees, are decided after it. The forward for a seat taken there still waits until after that read. "
+        f"The previous burst, which scored each fill prompt whole after the stamp, is {BASELINE_FILE}. "
+        "There the batch-8 inter-token p99 is that fill prefill. "
         "The pool is one spare page per request past the final length, and at least 32 pages, "
         "so a table-width bucket is not clipped by a tiny pool and the run does not preempt. "
         "One warmup replay per mode is discarded. It also captures the graphs: the ramp decodes at each "
@@ -64,7 +67,7 @@ def _methodology(args) -> str:
         f"The ceiling is decode_step_bytes at context {mid}, the cached length before the middle decode step, "
         "over the median copy in bench/results/2026-10-31-bandwidth.json. "
         "Context at the first decode is the prompt length; at the last it is the prompt plus the new tokens, minus one. "
-        "The trace is one decode step after every request has been prefilled: each earlier step samples at most one new prefill. "
+        "The trace is one decode step after every remaining seat is decoding. "
         "It is one engine step, with no extra timer sync inside the profiled region. "
         "Device-to-host copies are chrome events whose name contains DtoH. "
         "The intended copy is the one pageable read of the batch's token ids. "
@@ -84,12 +87,15 @@ def main(argv=None):
     parser.add_argument("--block-size", type=int, default=BLOCK_SIZE)
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--reps", type=int, default=REPS)
+    parser.add_argument("--prefill-budget", type=int, default=PREFILL_BUDGET)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
     if not torch.cuda.is_available():
         raise SystemExit("bench-engine-graph needs CUDA")
     if args.max_tokens < 2:
         raise SystemExit("max_tokens must be at least 2 so a decode gap exists")
+    if args.prefill_budget < 1:
+        raise SystemExit("prefill_budget must be at least 1")
 
     cfg, weights, rope = load_engine("cuda", torch.bfloat16, name=args.model)
     bandwidth = _copy_bandwidth()
@@ -118,8 +124,9 @@ def main(argv=None):
                 f"first max {case['on']['gaps']['first_max_s']['median'] * 1e3:.1f} ms",
                 flush=True,
             )
+    baseline_p99 = _baseline_batch8_p99()
     report = {
-        "part": "engine-burst",
+        "part": "engine-fill",
         "baseline_file": BASELINE_FILE,
         "date": date.today().isoformat(),
         "host": "WSL2",
@@ -132,6 +139,7 @@ def main(argv=None):
         "block_size": args.block_size,
         "prompt_len": args.prompt_len,
         "max_tokens": args.max_tokens,
+        "prefill_budget": args.prefill_budget,
         "seed": args.seed,
         "reps": args.reps,
         "warmup_discarded": WARMUP,
@@ -140,12 +148,13 @@ def main(argv=None):
         "environment": environment(),
         "nvidia_smi_under_load": clocks["under_load"],
         "nvidia_smi_after": nvidia_smi(),
+        "baseline_batch8_itl_p99_s": baseline_p99,
         "cases": cases,
     }
     text = json.dumps(report, indent=2) + "\n"
     out = args.out
     if out is None:
-        out = _ROOT / "bench" / "results" / f"{report['date']}-engine-burst.json"
+        out = _ROOT / "bench" / "results" / f"{report['date']}-engine-fill.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text)
     print(out)
@@ -155,6 +164,11 @@ def main(argv=None):
             raise SystemExit(f"batch {case['batch']} graph step copied device-to-host {on_copies} times")
         if not case["tokens_equal"]:
             raise SystemExit(f"batch {case['batch']} graph tokens diverged from eager")
+        if case["batch"] == 8 and case["on"]["itl_p99_s"]["median"] >= baseline_p99:
+            raise SystemExit(
+                f"batch 8 inter-token p99 {case['on']['itl_p99_s']['median']:.6f}s "
+                f"did not beat baseline {baseline_p99:.6f}s"
+            )
 
 
 def _case(weights, cfg, rope, batch, args, bandwidth, clocks) -> dict:
@@ -177,7 +191,9 @@ def _case(weights, cfg, rope, batch, args, bandwidth, clocks) -> dict:
             _calls["n"] += 1
             return _one(ids, seq)
 
-        engine = EngineCore(wrapped, forward_batch, pool, batch, graphs=graphs)
+        engine = EngineCore(
+            wrapped, forward_batch, pool, batch, graphs=graphs, prefill_budget=args.prefill_budget,
+        )
         runs = []
         for _ in range(WARMUP):
             _once(engine, trace, calls, batch)
@@ -191,7 +207,7 @@ def _case(weights, cfg, rope, batch, args, bandwidth, clocks) -> dict:
             tokens_equal = False
         if graphs:
             captured = len(engine._graphs._graphs)
-        traced[label] = _profile_decode(engine, trace, calls, batch)
+        traced[label] = _profile_decode(engine, trace, calls, batch, args.prompt_len, args.max_tokens)
         modes[label] = _column(runs)
         del engine
         del pool
@@ -222,8 +238,8 @@ def _once(engine, trace, calls, batch) -> dict:
     before = calls["n"]
     summary, by_request = replay(engine, trace)
     torch.cuda.synchronize()
-    if calls["n"] - before != batch:
-        raise RuntimeError(f"prefill ran {calls['n'] - before} times for a batch of {batch}")
+    if calls["n"] <= before:
+        raise RuntimeError("fill scored no fresh prefill")
     if summary["finished"] != batch or summary["rejected"] or summary["aborted"]:
         raise RuntimeError(f"trace did not finish cleanly: {summary}")
     if summary["peak_running"] != batch:
@@ -245,27 +261,29 @@ def _once(engine, trace, calls, batch) -> dict:
     }
 
 
-def _profile_decode(engine, trace, calls, batch) -> dict:
-    # Each step samples at most one new prefill. The step after the last of those only decodes.
+def _profile_decode(engine, trace, calls, batch, prompt_len, max_tokens) -> dict:
+    # Fill until every remaining seat is decoding. Early finishes may have freed some seats.
     for item in trace:
         engine.add_request(Request(item.request_id, item.prompt, item.max_tokens))
-    before = calls["n"]
-    for _ in range(batch):
+    for _ in range(batch * (prompt_len + max_tokens + 2)):
+        stats = engine.stats()
+        if (
+            stats.requests_waiting == 0
+            and stats.requests_running > 0
+            and all(slot.last_token is not None for slot in engine._running)
+        ):
+            break
         engine.step()
-    if calls["n"] - before != batch:
-        raise RuntimeError(f"profile burst prefilled {calls['n'] - before} times for a batch of {batch}")
-    if engine.stats().requests_waiting != 0 or engine.stats().requests_running != batch:
-        raise RuntimeError(
-            f"profile burst left waiting {engine.stats().requests_waiting} "
-            f"running {engine.stats().requests_running}"
-        )
+    else:
+        raise RuntimeError("profile burst never reached a pure decode step")
+    running = engine.stats().requests_running
     before = calls["n"]
     with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as prof:
         outs = engine.step()
     if calls["n"] != before:
         raise RuntimeError("profiled step ran a prefill")
-    if len(outs) != batch:
-        raise RuntimeError(f"profiled step returned {len(outs)} outputs for a batch of {batch}")
+    if len(outs) != running:
+        raise RuntimeError(f"profiled step returned {len(outs)} outputs for {running} running")
     for out in outs:
         if out.token_id is None or out.finish_reason is not None:
             raise RuntimeError("profiled step was not a continuing decode")
@@ -382,6 +400,7 @@ def _command(args) -> str:
         and args.prompt_len == PROMPT_LEN
         and args.max_tokens == MAX_TOKENS
         and args.block_size == BLOCK_SIZE
+        and args.prefill_budget == PREFILL_BUDGET
         and args.seed == SEED
         and args.reps == REPS
         and args.out is None
@@ -389,6 +408,14 @@ def _command(args) -> str:
     if default:
         return "make bench-engine-graph"
     return " ".join(sys.argv)
+
+def _baseline_batch8_p99() -> float:
+    path = _ROOT / BASELINE_FILE
+    data = json.loads(path.read_text())
+    for case in data["cases"]:
+        if case["batch"] == 8:
+            return case["on"]["itl_p99_s"]["median"]
+    raise RuntimeError(f"no batch-8 case in {BASELINE_FILE}")
 
 
 if __name__ == "__main__":

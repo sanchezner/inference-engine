@@ -134,10 +134,19 @@ class EngineCore:
                 self._held.discard(out.request_id)
             # Decode first, then score at most one budget of prompt tokens, so a long prefill cannot hold up tokens already in flight.
             self._make_room_for_decode()
-            if self._decoding():
-                outputs.extend(self._decode())
-            budget = self._continue_prefills(outputs, self.prefill_budget)
-            self._admit(outputs, budget)
+            if self.prefill_budget is not None and self._use_fused_prefill():
+                # Park waiters into free seats first so they share this fused step. A gather after the stamp would refill the gap.
+                while len(self._running) < self.max_batch and self._waiting:
+                    before = len(self._running)
+                    self._admit([], 1, launch=False)
+                    if len(self._running) == before:
+                        break
+                outputs.extend(self._decode_fused())
+            else:
+                if self._decoding():
+                    outputs.extend(self._decode())
+                budget = self._continue_prefills(outputs, self.prefill_budget)
+                self._admit(outputs, budget)
             return outputs
 
     def stats(self) -> EngineStats:
@@ -182,7 +191,10 @@ class EngineCore:
                 if want < 1:
                     break
             self._waiting.popleft()
-            self._seat(item, tokens, blocks, cached_tokens, cached_tokens + want, outputs, launch=launch)
+            sampled = self._seat(item, tokens, blocks, cached_tokens, cached_tokens + want, outputs, launch=launch)
+            if sampled:
+                # The next token of this request must be a decode before another prompt starts.
+                return
             if budget is not None:
                 budget -= want
 
@@ -196,9 +208,24 @@ class EngineCore:
             if took == 0:
                 # The oldest unfinished prompt cannot grow, so this step seats nothing else.
                 return 0
+            if slot.last_token is not None or slot.request_id not in self._held:
+                # Finished or moved to decode. Later waiters stay off this step.
+                return 0
             if budget is not None:
                 budget -= took
         return budget
+
+    def _prefilling(self) -> list[_Running]:
+        return [slot for slot in self._running if slot.last_token is None]
+
+    def _use_fused_prefill(self) -> bool:
+        # A lone unfinished prompt keeps multi-token chunks. Several seats, a decode, or a waiting line share one-token steps.
+        if self._decoding():
+            return True
+        prefilling = self._prefilling()
+        if len(prefilling) > 1 or (prefilling and self._waiting):
+            return True
+        return not self._running and len(self._waiting) > 1
 
     def _make_room_for_decode(self) -> None:
         # The newest running request is the victim. An older decode keeps its pages.
@@ -315,7 +342,7 @@ class EngineCore:
     def _unscored(self, slot: _Running) -> int:
         return len(slot.request.prompt_token_ids) + len(slot.recompute) - len(slot.written)
 
-    def _seat(self, item: _Waiting, tokens, blocks, cached_tokens, chunk_end, outputs, *, launch=True) -> None:
+    def _seat(self, item: _Waiting, tokens, blocks, cached_tokens, chunk_end, outputs, *, launch=True) -> bool:
         req = item.request
         seq = new_sequence(self.pool)
         if blocks:
@@ -344,8 +371,8 @@ class EngineCore:
         if not launch:
             # The decode graph is still writing the pool. This prompt's forward waits for the token read.
             reserve_pages(seq, chunk_end)
-            return
-        self._extend_to(slot, tokens, chunk_end, outputs)
+            return False
+        return self._extend_to(slot, tokens, chunk_end, outputs)
 
     def _extend(self, slot: _Running, outputs: list[StepOutput], budget: int | None) -> int:
         tokens = slot.request.prompt_token_ids + slot.recompute
@@ -374,7 +401,7 @@ class EngineCore:
         spare = 0 if reserved >= available else available - reserved
         return room + spare * bs
 
-    def _extend_to(self, slot: _Running, tokens, chunk_end: int, outputs: list[StepOutput]) -> None:
+    def _extend_to(self, slot: _Running, tokens, chunk_end: int, outputs: list[StepOutput]) -> bool:
         # A later chunk already has pages, so this forward gathers them. A varlen kernel can replace that copy.
         ids = torch.tensor(tokens[:chunk_end], dtype=torch.long).view(1, -1)
         logits, seq = self.forward_one(ids, slot.seq)
@@ -387,7 +414,7 @@ class EngineCore:
         slot.written = written
         publish_written(self.pool.cache, seq.blocks, written)
         if chunk_end < len(tokens):
-            return
+            return False
         # This token can free a seat before the next request is seated, so it is read on its own.
         token = self._sample_one(slot, logits)
         generated = slot.generated + 1
@@ -398,11 +425,12 @@ class EngineCore:
         if reason is None:
             slot.last_token = token
             slot.generated = generated
-            return
+            return True
         self._running = [other for other in self._running if other is not slot]
         release_pages(seq)
         self._finished += 1
         self._held.discard(slot.request_id)
+        return True
 
     def _overlap(self) -> None:
         # The new token is still on the device. A seat this step frees is not free yet.
@@ -411,11 +439,18 @@ class EngineCore:
 
     def _stage_next_decode(self) -> None:
         decoding = self._decoding()
-        if not decoding:
+        prefilling = []
+        for slot in self._prefilling():
+            if self._tokens_that_fit(slot) < 1:
+                continue
+            prefilling.append(slot)
+            break
+        rows = decoding + prefilling
+        if not rows:
             return
         bs = self.pool.block_size
         need = 0
-        for slot in decoding:
+        for slot in rows:
             have = len(slot.seq.blocks)
             want = pages_for(bs, slot.seq.seq_len + 1)
             if want < have:
@@ -424,15 +459,95 @@ class EngineCore:
         # Taking a running request's page would recycle one the graph is still writing.
         if need > self._allocatable():
             return
-        for slot in decoding:
+        for slot in rows:
             reserve_pages(slot.seq, slot.seq.seq_len + 1)
-        self._graphs.stage([slot.seq for slot in decoding])
+        self._graphs.stage([slot.seq for slot in rows])
 
     def _attach_ready(self) -> None:
-        # A prompt already seated keeps the pages its next chunk will write.
-        if any(slot.last_token is None for slot in self._running):
+        # A prompt already seated keeps the pages its next write needs.
+        if self._prefilling():
             return
-        self._admit([], self.prefill_budget, launch=False)
+        # With a budget, only the next prompt token is reserved. Its forward joins the next fused step.
+        want = 1 if self.prefill_budget is not None else self.prefill_budget
+        self._admit([], want, launch=False)
+
+    def _decode_fused(self) -> list[StepOutput]:
+        # One unfinished prompt takes a token in this batch. Several would fight over the same spare page.
+        decoding = self._decoding()
+        prefilling = []
+        for slot in list(self._prefilling()):
+            if self._tokens_that_fit(slot) < 1:
+                # A prompt that cannot grow still holds its pages. Preempt it so a decode can take them.
+                self._preempt(self._running.index(slot))
+                continue
+            prefilling.append(slot)
+            break
+        if not decoding and not prefilling:
+            return []
+        rows = decoding + prefilling
+        seqs = [slot.seq for slot in rows]
+        token_ids = []
+        for slot in rows:
+            if slot.last_token is not None:
+                token_ids.append(slot.last_token)
+            else:
+                tokens = slot.request.prompt_token_ids + slot.recompute
+                token_ids.append(tokens[len(slot.written)])
+        ids = torch.tensor(token_ids, dtype=torch.long).view(-1, 1)
+        if self._graphs is not None and self.pool.k.is_cuda:
+            logits, _seqs = self.forward_batch(ids, seqs, graphs=self._graphs, on_replay=self._overlap)
+        else:
+            logits, _seqs = self.forward_batch(ids, seqs)
+        outputs = []
+        finished = set()
+        for i, slot in enumerate(rows):
+            row_logits = logits[i:i + 1]
+            if slot.last_token is not None:
+                slot.written.append(slot.last_token)
+                if len(slot.written) != slot.seq.seq_len:
+                    raise RuntimeError(
+                        f"request {slot.request_id} has {len(slot.written)} stored tokens but cache length {slot.seq.seq_len}"
+                    )
+                publish_written(self.pool.cache, slot.seq.blocks, slot.written)
+                token = self._sample_rows([slot], row_logits)[0]
+                generated = slot.generated + 1
+                reason = _finish_reason(token, generated, slot.max_new_tokens, slot.stop_ids)
+                outputs.append(self._token(slot.request_id, token, reason, slot.arrival))
+                if reason is None:
+                    slot.last_token = token
+                    slot.generated = generated
+                else:
+                    release_pages(slot.seq)
+                    self._finished += 1
+                    self._held.discard(slot.request_id)
+                    finished.add(id(slot))
+                continue
+            tokens = slot.request.prompt_token_ids + slot.recompute
+            written = list(tokens[:len(slot.written) + 1])
+            if slot.seq.seq_len != len(written):
+                raise RuntimeError(
+                    f"request {slot.request_id!r} prefill wrote {slot.seq.seq_len} tokens of a {len(written)}-token sequence"
+                )
+            slot.written = written
+            publish_written(self.pool.cache, slot.seq.blocks, written)
+            if len(written) < len(tokens):
+                continue
+            token = self._sample_one(slot, row_logits)
+            generated = slot.generated + 1
+            reason = _finish_reason(token, generated, slot.max_new_tokens, slot.stop_ids)
+            shown = 0 if slot.generated else slot.cached_tokens
+            outputs.append(self._token(slot.request_id, token, reason, slot.arrival, shown))
+            if reason is None:
+                slot.last_token = token
+                slot.generated = generated
+            else:
+                release_pages(slot.seq)
+                self._finished += 1
+                self._held.discard(slot.request_id)
+                finished.add(id(slot))
+        if finished:
+            self._running = [slot for slot in self._running if id(slot) not in finished]
+        return outputs
 
     def _decode(self) -> list[StepOutput]:
         decoding = self._decoding()
