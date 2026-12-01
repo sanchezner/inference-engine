@@ -3,7 +3,9 @@ export PYTHONPATH := .
 export HF_HUB_DISABLE_PROGRESS_BARS := 1
 export TQDM_DISABLE := 1
 
-.PHONY: check bringup bench-bandwidth bench-profile bench-baseline bench-paged bench-prefix bench-fusion bench-chunked bench-graph bench-engine-graph
+VLLM_PY ?= .venv-vllm/bin/python
+
+.PHONY: check bringup bench-bandwidth bench-profile bench-baseline bench-paged bench-prefix bench-fusion bench-chunked bench-graph bench-engine-graph probe-vllm
 
 check:
 	$(PY) tests/unit/paged_attn.py
@@ -55,3 +57,13 @@ bench-graph:
 
 bench-engine-graph:
 	$(PY) bench/e2e/engine_graph.py
+
+# separate venv for vLLM to avoid conflicts with torch:
+#   python3.14 -m venv .venv-vllm
+#   .venv-vllm/bin/pip install -U pip
+#   .venv-vllm/bin/pip install vllm --extra-index-url https://download.pytorch.org/whl/cu129
+#   .venv-vllm/bin/pip uninstall -y torchaudio
+# torchaudio's cu129 wheel fights vLLM's cu130 torch on import; text generate doesnt need it.
+# Keep the script under bench/e2e/: a file named profile.py in bench/ shadows stdlib profile.
+probe-vllm:
+	$(VLLM_PY) bench/e2e/probe_vllm.py
