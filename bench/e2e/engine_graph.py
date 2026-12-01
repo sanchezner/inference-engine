@@ -38,7 +38,6 @@ REPS = 5
 PREFILL_BUDGET = 32
 BANDWIDTH_FILE = "bench/results/2026-10-31-bandwidth.json"
 BASELINE_FILE = "bench/results/2026-11-27-engine-burst.json"
-PRIOR_SYNC_FILE = "bench/results/2026-12-01-engine-fill.json"
 
 
 def _methodology(args) -> str:
@@ -55,8 +54,8 @@ def _methodology(args) -> str:
         "On a replay, the CPU books the next block table while that graph runs, and seats a waiter "
         "into a seat that is already free. The token read is the join: a finish, and a seat that finish "
         "frees, are decided after it. The forward for a seat taken there still waits until after that read. "
-        f"The previous fill run, which still had an eager reserved-page device read, is {PRIOR_SYNC_FILE}. "
-        f"Batch-8 inter-token p99 must still beat the fill-prefill gap in {BASELINE_FILE}. "
+        f"The previous burst, which scored each fill prompt whole after the stamp, is {BASELINE_FILE}. "
+        "There the batch-8 inter-token p99 is that fill prefill. "
         "The pool is one spare page per request past the final length, and at least 32 pages, "
         "so a table-width bucket is not clipped by a tiny pool and the run does not preempt. "
         "One warmup replay per mode is discarded. It also captures the graphs: the ramp decodes at each "
@@ -72,8 +71,8 @@ def _methodology(args) -> str:
         "It is one engine step, with no extra timer sync inside the profiled region. "
         "Device-to-host copies are chrome events whose name contains DtoH. "
         "The intended copy is the one pageable read of the batch's token ids. "
-        "Finish reasons are decided on the host from those ids, so there is no second device read for finished flags. "
-        "The reserved-page check is also host-side: pages were reserved before the forward, so neither path reads a device bool. "
+        "Graphs off also copies once to pinned memory: eager decode checks that every new token landed in a reserved page, "
+        "and that check reads a device bool. The graph path skips the check, because a replay cannot stop on the host. "
         "Each trace has one cudaDeviceSynchronize. It is on both paths and does not grow with the batch. "
         "A prefill token is read on its own, because finishing it frees a seat before the next admission. "
         "Clocks are not locked. The card also drives the display. Host is WSL2. HTTP is not in these numbers."
@@ -127,7 +126,7 @@ def main(argv=None):
             )
     baseline_p99 = _baseline_batch8_p99()
     report = {
-        "part": "engine-sync",
+        "part": "engine-fill",
         "baseline_file": BASELINE_FILE,
         "date": date.today().isoformat(),
         "host": "WSL2",
@@ -155,15 +154,12 @@ def main(argv=None):
     text = json.dumps(report, indent=2) + "\n"
     out = args.out
     if out is None:
-        out = _ROOT / "bench" / "results" / f"{report['date']}-engine-sync.json"
+        out = _ROOT / "bench" / "results" / f"{report['date']}-engine-fill.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text)
     print(out)
     for case in cases:
-        off_copies = case["trace"]["off"]["device_to_host_count"]
         on_copies = case["trace"]["on"]["device_to_host_count"]
-        if off_copies != 1:
-            raise SystemExit(f"batch {case['batch']} eager step copied device-to-host {off_copies} times")
         if on_copies != 1:
             raise SystemExit(f"batch {case['batch']} graph step copied device-to-host {on_copies} times")
         if not case["tokens_equal"]:

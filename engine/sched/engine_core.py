@@ -498,21 +498,28 @@ class EngineCore:
             logits, _seqs = self.forward_batch(ids, seqs, graphs=self._graphs, on_replay=self._overlap)
         else:
             logits, _seqs = self.forward_batch(ids, seqs)
-        # One read for every decoding seat. Prefills that just finished the prompt still sample alone.
-        decode_tokens = {}
-        if decoding:
-            decode_tokens = {
-                id(slot): token
-                for slot, token in zip(decoding, self._sample_rows(decoding, logits[:len(decoding)]))
-            }
         outputs = []
         finished = set()
         for i, slot in enumerate(rows):
+            row_logits = logits[i:i + 1]
             if slot.last_token is not None:
-                token = decode_tokens[id(slot)]
-                out, done = self._publish_decode(slot, token)
-                outputs.append(out)
-                if done:
+                slot.written.append(slot.last_token)
+                if len(slot.written) != slot.seq.seq_len:
+                    raise RuntimeError(
+                        f"request {slot.request_id} has {len(slot.written)} stored tokens but cache length {slot.seq.seq_len}"
+                    )
+                publish_written(self.pool.cache, slot.seq.blocks, slot.written)
+                token = self._sample_rows([slot], row_logits)[0]
+                generated = slot.generated + 1
+                reason = _finish_reason(token, generated, slot.max_new_tokens, slot.stop_ids)
+                outputs.append(self._token(slot.request_id, token, reason, slot.arrival))
+                if reason is None:
+                    slot.last_token = token
+                    slot.generated = generated
+                else:
+                    release_pages(slot.seq)
+                    self._finished += 1
+                    self._held.discard(slot.request_id)
                     finished.add(id(slot))
                 continue
             tokens = slot.request.prompt_token_ids + slot.recompute
@@ -525,10 +532,18 @@ class EngineCore:
             publish_written(self.pool.cache, slot.seq.blocks, written)
             if len(written) < len(tokens):
                 continue
-            token = self._sample_one(slot, logits[i:i + 1])
-            out, done = self._publish_sample(slot, token, shown=0 if slot.generated else slot.cached_tokens)
-            outputs.append(out)
-            if done:
+            token = self._sample_one(slot, row_logits)
+            generated = slot.generated + 1
+            reason = _finish_reason(token, generated, slot.max_new_tokens, slot.stop_ids)
+            shown = 0 if slot.generated else slot.cached_tokens
+            outputs.append(self._token(slot.request_id, token, reason, slot.arrival, shown))
+            if reason is None:
+                slot.last_token = token
+                slot.generated = generated
+            else:
+                release_pages(slot.seq)
+                self._finished += 1
+                self._held.discard(slot.request_id)
                 finished.add(id(slot))
         if finished:
             self._running = [slot for slot in self._running if id(slot) not in finished]
@@ -543,41 +558,31 @@ class EngineCore:
             logits, _seqs = self.forward_batch(last, seqs, graphs=self._graphs, on_replay=self._overlap)
         else:
             logits, _seqs = self.forward_batch(last, seqs)
-        # One DtoH for the batch. Finish reasons are decided from those ids on the host.
         tokens = self._sample_rows(decoding, logits)
         outputs = []
         finished = set()
         for slot, token in zip(decoding, tokens):
-            out, done = self._publish_decode(slot, token)
-            outputs.append(out)
-            if done:
+            # The forward just wrote last_token into the page. The token sampled here is not stored yet.
+            slot.written.append(slot.last_token)
+            if len(slot.written) != slot.seq.seq_len:
+                raise RuntimeError(
+                    f"request {slot.request_id} has {len(slot.written)} stored tokens but cache length {slot.seq.seq_len}"
+                )
+            publish_written(self.pool.cache, slot.seq.blocks, slot.written)
+            generated = slot.generated + 1
+            reason = _finish_reason(token, generated, slot.max_new_tokens, slot.stop_ids)
+            outputs.append(self._token(slot.request_id, token, reason, slot.arrival))
+            if reason is None:
+                slot.last_token = token
+                slot.generated = generated
+            else:
+                release_pages(slot.seq)
+                self._finished += 1
+                self._held.discard(slot.request_id)
                 finished.add(id(slot))
         if finished:
             self._running = [slot for slot in self._running if id(slot) not in finished]
         return outputs
-
-    def _publish_decode(self, slot: _Running, token: int):
-        # The forward just wrote last_token into the page. The token sampled here is not stored yet.
-        slot.written.append(slot.last_token)
-        if len(slot.written) != slot.seq.seq_len:
-            raise RuntimeError(
-                f"request {slot.request_id} has {len(slot.written)} stored tokens but cache length {slot.seq.seq_len}"
-            )
-        publish_written(self.pool.cache, slot.seq.blocks, slot.written)
-        return self._publish_sample(slot, token)
-
-    def _publish_sample(self, slot: _Running, token: int, shown=0):
-        generated = slot.generated + 1
-        reason = _finish_reason(token, generated, slot.max_new_tokens, slot.stop_ids)
-        out = self._token(slot.request_id, token, reason, slot.arrival, shown)
-        if reason is None:
-            slot.last_token = token
-            slot.generated = generated
-            return out, False
-        release_pages(slot.seq)
-        self._finished += 1
-        self._held.discard(slot.request_id)
-        return out, True
 
     def _sample_rows(self, slots, logits) -> list[int]:
         params = []

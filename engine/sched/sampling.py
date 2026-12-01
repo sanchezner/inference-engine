@@ -11,7 +11,7 @@ def sample_token(logits, params: SamplingParams, generator) -> int:
 
 
 def sample_batch(logits, params, generators) -> list[int]:
-    # One DtoH for the batch. The step decides finished flags from these ids on the host.
+    # One read for every row. A per-row .item() would pause the GPU once per sequence.
     if logits.ndim != 2 or logits.shape[0] < 1:
         raise ValueError(f"sample_batch expected a [batch, vocab] tensor, got shape {tuple(logits.shape)}")
     n = logits.shape[0]

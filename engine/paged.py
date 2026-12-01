@@ -255,9 +255,6 @@ def _prepare_decode(seqs, lens, device, *, check=True):
             raise ValueError("a decode batch must share one page pool")
     for seq, n in zip(seqs, lens):
         reserve_pages(seq, n + 1)
-    # Host-side: reading a device bool would add a second DtoH on every eager step.
-    if check:
-        _assert_write_fits(seqs, lens, 1)
     lengths = [n + 1 for n in lens]
     tables = _block_tables(seqs, device)
     width = tables.shape[1]
@@ -265,7 +262,10 @@ def _prepare_decode(seqs, lens, device, *, check=True):
         if n < 1 or (n + pool.block_size - 1) // pool.block_size > width:
             raise ValueError("each seq_len must be >= 1 and fit in block_tables")
     seq_lens = _stage(torch.tensor(lengths, dtype=torch.int32), device)
-    if cache_supported(device, pool.k.dtype, pool.k.shape[-1], pool.block_size):
+    # The graph path skips the slot readback. Its replay cannot stop for a host check.
+    if check:
+        slots = _slots_for(pool, tables, lens, 1)
+    elif cache_supported(device, pool.k.dtype, pool.k.shape[-1], pool.block_size):
         slots = _slots_from_table(tables, lens, 1, pool.block_size)
     else:
         slots = None
@@ -302,7 +302,6 @@ def _prefill_layers(weights, cfg, x, seqs, cos, sin):
             raise ValueError("a prefix has to be gathered; SDPA prefill only sees the new tokens")
         reserve_pages(seq, t_new)
     starts = [0] * len(seqs)
-    _assert_write_fits(seqs, starts, t_new)
     slots = _slots_for(pool, _block_tables(seqs, x.device), starts, t_new)
     for i, layer in enumerate(weights.layers):
         h = rms_norm(x, layer.input_norm, cfg.rms_norm_eps)
@@ -318,7 +317,6 @@ def _prefill_layers(weights, cfg, x, seqs, cos, sin):
 
 def _gather_one(weights, cfg, x, seq, past, t_new, cos, sin):
     reserve_pages(seq, past + t_new)
-    _assert_write_fits([seq], [past], t_new)
     slots = _slots_for(seq.pool, _block_tables([seq], x.device), [past], t_new)
     for i, layer in enumerate(weights.layers):
         h = rms_norm(x, layer.input_norm, cfg.rms_norm_eps)
@@ -337,7 +335,6 @@ def _gather_batch(weights, cfg, x, seqs, lens, t_new, cos, sin):
     pad_lens = torch.tensor([width - n for n in lens], device=x.device)
     for seq, n in zip(seqs, lens):
         reserve_pages(seq, n + t_new)
-    _assert_write_fits(seqs, lens, t_new)
     slots = _slots_for(seqs[0].pool, _block_tables(seqs, x.device), lens, t_new)
     for i, layer in enumerate(weights.layers):
         h = rms_norm(x, layer.input_norm, cfg.rms_norm_eps)
@@ -364,15 +361,11 @@ def _write_new(seqs, layer, k_new, v_new, starts, slots) -> None:
 def _slots_for(pool, tables, starts, t_new):
     if not cache_supported(tables.device, pool.k.dtype, pool.k.shape[-1], pool.block_size):
         return None
-    return _slots_from_table(tables, starts, t_new, pool.block_size)
-
-
-def _assert_write_fits(seqs, starts, t_new):
-    # Pages are reserved on the host. A device range check would sync once per forward.
-    for seq, start in zip(seqs, starts):
-        capacity = len(seq.blocks) * seq.pool.block_size
-        if start + t_new > capacity:
-            raise ValueError("each new token must land in a reserved page")
+    slots = _slots_from_table(tables, starts, t_new, pool.block_size)
+    n_slots = pool.k.shape[1] * pool.block_size
+    if bool(((slots < 0) | (slots >= n_slots)).any()):
+        raise ValueError("each new token must land in a reserved page")
+    return slots
 
 
 def _slots_from_table(tables, starts, t_new, block_size):
