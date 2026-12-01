@@ -1,0 +1,844 @@
+{
+  "part": "gap-profile",
+  "date": "2026-12-01",
+  "host": "WSL2",
+  "command": "make bench-gap-profile",
+  "methodology": "Profile-backed explanation of the offline compare gap on CUDA bf16, WSL2. Same case as bench/results/2026-12-01-compare.json: 128-token prompts, 32 new tokens, greedy, ignore EOS, seed 0, batches [1, 8], block size 16. Engine: EngineCore with graphs on, open-loop burst until every remaining seat is decoding, then 8 pure decode steps under torch.profiler (CPU + CUDA). No extra timer sync inside the profiled region. vLLM: offline LLM.generate with CUDA graphs (the published compare mode), gpu_memory_utilization=0.85. VLLM_ENABLE_V1_MULTIPROCESSING=0 so torch.profiler sees the worker kernels on WSL2. One discarded warmup generate, then two profiled generates (2 new tokens and max_tokens). Per-decode busy ms is (busy_long - busy_short) / (max_tokens - 2), so the shared prefill cancels. Family totals use the same difference. Kernel self-time from the chrome trace is split into families (gemm, attention, norm, rope, elementwise, memcpy, graph, other). Engine reports per-step busy ms as total / PROFILE_STEPS over pure decode steps after every seat is decoding. Top kernels are named from the long vLLM generate and from the engine decode steps. Sync and pageable DtoH counts come from those same traces. The compare file's decode tokens/s and ratio_to_vllm are copied in for the write-up; this script does not retime the harness. Clocks are not locked. Host is WSL2.",
+  "compare_file": "bench/results/2026-12-01-compare.json",
+  "model": "HuggingFaceTB/SmolLM2-1.7B",
+  "model_revision": "effd688a12921b4cc83e3312b6feb579f70f9c71",
+  "dtype": "bfloat16",
+  "device": "cuda",
+  "prompt_len": 128,
+  "max_tokens": 32,
+  "batches": [
+    1,
+    8
+  ],
+  "block_size": 16,
+  "seed": 0,
+  "prefill_budget": 32,
+  "gpu_memory_utilization": 0.85,
+  "profile_steps_engine": 8,
+  "environment": {
+    "host": "WSL2",
+    "python": "3.14.4",
+    "torch": "2.14.1+cu132",
+    "triton": "3.8.0",
+    "cuda_build": "13.2",
+    "cuda_available": true,
+    "gpu": "NVIDIA GeForce RTX 3070",
+    "gpu_total_bytes": 8589279232,
+    "sm_count": 46,
+    "nsight_systems": true,
+    "nsight_compute": true,
+    "nvidia_smi": {
+      "ok": true,
+      "name": "NVIDIA GeForce RTX 3070",
+      "driver_version": "610.88",
+      "memory.total": "8192",
+      "pstate": "P8",
+      "clocks.sm": "210",
+      "clocks.mem": "405",
+      "clocks.max.sm": "2130",
+      "clocks.max.mem": "7001",
+      "power.draw": "19.26",
+      "utilization.gpu": "22"
+    },
+    "compute_apps": {
+      "ok": true,
+      "apps": []
+    },
+    "git": {
+      "ok": true,
+      "sha": "19bd2597ce2e5493e78fe3fc42358f23b9c68c8c",
+      "dirty": true
+    }
+  },
+  "leg_environments": {
+    "engine": {
+      "host": "WSL2",
+      "python": "3.14.4",
+      "torch": "2.14.1+cu132",
+      "triton": "3.8.0",
+      "cuda_build": "13.2",
+      "cuda_available": true,
+      "gpu": "NVIDIA GeForce RTX 3070",
+      "gpu_total_bytes": 8589279232,
+      "sm_count": 46,
+      "nsight_systems": true,
+      "nsight_compute": true,
+      "nvidia_smi": {
+        "ok": true,
+        "name": "NVIDIA GeForce RTX 3070",
+        "driver_version": "610.88",
+        "memory.total": "8192",
+        "pstate": "P2",
+        "clocks.sm": "1995",
+        "clocks.mem": "6801",
+        "clocks.max.sm": "2130",
+        "clocks.max.mem": "7001",
+        "power.draw": "76.44",
+        "utilization.gpu": "4"
+      },
+      "compute_apps": {
+        "ok": true,
+        "apps": [
+          "16639, [Not Found], [N/A]"
+        ]
+      },
+      "git": {
+        "ok": true,
+        "sha": "19bd2597ce2e5493e78fe3fc42358f23b9c68c8c",
+        "dirty": true
+      }
+    },
+    "vllm": {
+      "host": "WSL2",
+      "python": "3.14.4",
+      "torch": "2.14.0+cu130",
+      "triton": "3.8.0",
+      "cuda_build": "13.0",
+      "cuda_available": true,
+      "gpu": "NVIDIA GeForce RTX 3070",
+      "gpu_total_bytes": 8589279232,
+      "sm_count": 46,
+      "nsight_systems": true,
+      "nsight_compute": true,
+      "nvidia_smi": {
+        "ok": true,
+        "name": "NVIDIA GeForce RTX 3070",
+        "driver_version": "610.88",
+        "memory.total": "8192",
+        "pstate": "P2",
+        "clocks.sm": "1995",
+        "clocks.mem": "6801",
+        "clocks.max.sm": "2130",
+        "clocks.max.mem": "7001",
+        "power.draw": "58.09",
+        "utilization.gpu": "4"
+      },
+      "compute_apps": {
+        "ok": true,
+        "apps": [
+          "16669, [Not Found], [N/A]"
+        ]
+      },
+      "git": {
+        "ok": true,
+        "sha": "19bd2597ce2e5493e78fe3fc42358f23b9c68c8c",
+        "dirty": true
+      }
+    }
+  },
+  "nvidia_smi_after": {
+    "ok": true,
+    "name": "NVIDIA GeForce RTX 3070",
+    "driver_version": "610.88",
+    "memory.total": "8192",
+    "pstate": "P5",
+    "clocks.sm": "300",
+    "clocks.mem": "810",
+    "clocks.max.sm": "2130",
+    "clocks.max.mem": "7001",
+    "power.draw": "28.13",
+    "utilization.gpu": "14"
+  },
+  "cases": [
+    {
+      "batch": 1,
+      "compare": {
+        "engine_decode_tokens_per_s": 94.55523534607752,
+        "hf_decode_tokens_per_s": 42.76596947619615,
+        "vllm_decode_tokens_per_s": 102.10343584627418,
+        "vllm_mode": "graphs",
+        "ratio_to_vllm": 0.9260730019745746,
+        "engine_itl_p50_s": 0.01057582899920817,
+        "vllm_itl_p50_s": 0.009793989709666471
+      },
+      "engine": {
+        "batch": 1,
+        "pages": 32,
+        "graphs": true,
+        "running": 1,
+        "steps": 8,
+        "busy_ms_per_step": 14.203658374999966,
+        "families_ms_per_step": {
+          "gemm": 13.311467124999968,
+          "attention": 0.5000842499999989,
+          "norm": 0.10171775000000012,
+          "rope": 0.05625499999999999,
+          "elementwise": 0.20523849999999866,
+          "memcpy": 0.015511874999999996,
+          "graph": 0.0,
+          "other": 0.013383875
+        },
+        "families": {
+          "gemm": {
+            "busy_ms_per_step": 13.311467124999968,
+            "launches_per_step": 397.375
+          },
+          "attention": {
+            "busy_ms_per_step": 0.5000842499999989,
+            "launches_per_step": 99.0
+          },
+          "norm": {
+            "busy_ms_per_step": 0.10171775000000012,
+            "launches_per_step": 67.375
+          },
+          "rope": {
+            "busy_ms_per_step": 0.05625499999999999,
+            "launches_per_step": 33.0
+          },
+          "elementwise": {
+            "busy_ms_per_step": 0.20523849999999866,
+            "launches_per_step": 139.5
+          },
+          "memcpy": {
+            "busy_ms_per_step": 0.015511874999999996,
+            "launches_per_step": 12.375
+          },
+          "graph": {
+            "busy_ms_per_step": 0.0,
+            "launches_per_step": 0.0
+          },
+          "other": {
+            "busy_ms_per_step": 0.013383875,
+            "launches_per_step": 1.0
+          }
+        },
+        "top_kernels": [
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms_per_step": 6.23701487500001,
+            "launches_per_step": 165.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s16816gemm_bf16_64x64_ldg8_f2f_stages_64x5_tn",
+            "busy_ms_per_step": 6.139448625,
+            "launches_per_step": 66.0
+          },
+          {
+            "family": "gemm",
+            "name": "void gemv2T_kernel_val",
+            "busy_ms_per_step": 0.662261375,
+            "launches_per_step": 1.375
+          },
+          {
+            "family": "attention",
+            "name": "_paged_decode",
+            "busy_ms_per_step": 0.4261112499999997,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cublasLt::splitKreduce_kernel",
+            "busy_ms_per_step": 0.2727422500000007,
+            "launches_per_step": 165.0
+          },
+          {
+            "family": "norm",
+            "name": "_rms_norm",
+            "busy_ms_per_step": 0.10171775000000012,
+            "launches_per_step": 67.375
+          },
+          {
+            "family": "elementwise",
+            "name": "void at::native::vectorized_elementwise_kernel",
+            "busy_ms_per_step": 0.08134987500000017,
+            "launches_per_step": 66.0
+          },
+          {
+            "family": "elementwise",
+            "name": "void at::native::vectorized_elementwise_kernel",
+            "busy_ms_per_step": 0.0601612500000001,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "rope",
+            "name": "_rope_qk",
+            "busy_ms_per_step": 0.05625499999999999,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "elementwise",
+            "name": "void at::native::vectorized_elementwise_kernel",
+            "busy_ms_per_step": 0.0482356249999999,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "attention",
+            "name": "_merge_splits",
+            "busy_ms_per_step": 0.03790187500000006,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "attention",
+            "name": "_scatter_kv",
+            "busy_ms_per_step": 0.03607112500000004,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "other",
+            "name": "void at::native::reduce_kernel",
+            "busy_ms_per_step": 0.013383875,
+            "launches_per_step": 1.0
+          },
+          {
+            "family": "memcpy",
+            "name": "Memcpy DtoD (Device -> Device)",
+            "busy_ms_per_step": 0.007472249999999999,
+            "launches_per_step": 6.0
+          },
+          {
+            "family": "memcpy",
+            "name": "Memcpy HtoD (Pinned -> Device)",
+            "busy_ms_per_step": 0.006100000000000001,
+            "launches_per_step": 4.375
+          },
+          {
+            "family": "elementwise",
+            "name": "void at::native::index_elementwise_kernel",
+            "busy_ms_per_step": 0.005683999999999999,
+            "launches_per_step": 2.75
+          }
+        ],
+        "syncs": {
+          "cudaDeviceSynchronize": 3,
+          "cudaStreamSynchronize": 16
+        },
+        "device_to_host": {
+          "Memcpy DtoH (Device -> Pageable)": 8
+        },
+        "device_to_host_count": 8,
+        "device_to_host_per_step": 1.0
+      },
+      "vllm": {
+        "batch": 1,
+        "enforce_eager": false,
+        "steps": 30,
+        "short_tokens": 2,
+        "long_tokens": 32,
+        "attention_backend": "FLASH_ATTN (log; FlashInfer cubins missing)",
+        "busy_ms_per_step": 10.447643666666668,
+        "families_ms_per_step": {
+          "gemm": 9.864989333333336,
+          "attention": 0.3268441333333328,
+          "norm": 0.11279246666666602,
+          "rope": 0.0,
+          "elementwise": 0.052347133333333594,
+          "memcpy": 0.01577063333333333,
+          "graph": 0.0,
+          "other": 0.07489996666666662
+        },
+        "families": {
+          "gemm": {
+            "busy_ms_per_step": 9.864989333333336,
+            "launches_per_step": 145.0
+          },
+          "attention": {
+            "busy_ms_per_step": 0.3268441333333328,
+            "launches_per_step": 48.0
+          },
+          "norm": {
+            "busy_ms_per_step": 0.11279246666666602,
+            "launches_per_step": 49.0
+          },
+          "rope": {
+            "busy_ms_per_step": 0.0,
+            "launches_per_step": 0.0
+          },
+          "elementwise": {
+            "busy_ms_per_step": 0.052347133333333594,
+            "launches_per_step": 31.0
+          },
+          "memcpy": {
+            "busy_ms_per_step": 0.01577063333333333,
+            "launches_per_step": 6.0
+          },
+          "graph": {
+            "busy_ms_per_step": 0.0,
+            "launches_per_step": 0.0
+          },
+          "other": {
+            "busy_ms_per_step": 0.07489996666666662,
+            "launches_per_step": 32.0
+          }
+        },
+        "top_kernels_in_long_generate": [
+          {
+            "family": "gemm",
+            "name": "void gemv2T_kernel_val",
+            "busy_ms": 150.59447599999982,
+            "launches": 776.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms": 82.08193400000009,
+            "launches": 1488.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms": 50.32842299999997,
+            "launches": 744.0
+          },
+          {
+            "family": "attention",
+            "name": "void flash::flash_fwd_splitkv_kernel",
+            "busy_ms": 7.583882000000006,
+            "launches": 744.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms": 4.720898999999999,
+            "launches": 24.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_64x3_tn",
+            "busy_ms": 2.6278200000000003,
+            "launches": 24.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cublasLt::splitKreduce_kernel",
+            "busy_ms": 2.5457160000000147,
+            "launches": 1488.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms": 2.384591,
+            "launches": 24.0
+          },
+          {
+            "family": "attention",
+            "name": "void vllm::reshape_and_cache_flash_kernel",
+            "busy_ms": 1.933478000000009,
+            "launches": 768.0
+          },
+          {
+            "family": "norm",
+            "name": "triton_red_fused_fused_add_rms_norm_0",
+            "busy_ms": 1.7227629999999896,
+            "launches": 768.0
+          },
+          {
+            "family": "other",
+            "name": "triton_poi_fused_add_cat_index_select_mul_split_split_with_sizes_sub_unsqueeze_view_3",
+            "busy_ms": 1.706488999999993,
+            "launches": 736.0
+          },
+          {
+            "family": "norm",
+            "name": "triton_red_fused_fused_add_rms_norm_2",
+            "busy_ms": 1.5943860000000065,
+            "launches": 768.0
+          },
+          {
+            "family": "elementwise",
+            "name": "triton_poi_fused_mul_silu_slice_1",
+            "busy_ms": 1.1209070000000083,
+            "launches": 768.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s16816gemm_bf16_64x64_ldg8_f2f_stages_64x5_tn",
+            "busy_ms": 0.6658210000000001,
+            "launches": 24.0
+          },
+          {
+            "family": "memcpy",
+            "name": "Memcpy DtoH (Device -> Pinned)",
+            "busy_ms": 0.32863600000000004,
+            "launches": 64.0
+          },
+          {
+            "family": "attention",
+            "name": "void flash::flash_fwd_splitkv_kernel",
+            "busy_ms": 0.28796399999999994,
+            "launches": 24.0
+          }
+        ],
+        "syncs_in_long_generate": {
+          "aten::item": 32,
+          "cudaDeviceSynchronize": 1,
+          "cudaEventSynchronize": 32
+        },
+        "device_to_host_in_long_generate": {
+          "Memcpy DtoH (Device -> Pinned)": 64
+        },
+        "device_to_host_count_in_long_generate": 64,
+        "short_busy_ms": 0.0,
+        "long_busy_ms": 313.42931
+      },
+      "family_delta_ms_per_step": {
+        "gemm": 3.4464777916666325,
+        "attention": 0.1732401166666661,
+        "norm": -0.011074716666665901,
+        "rope": 0.05625499999999999,
+        "elementwise": 0.15289136666666506,
+        "memcpy": -0.0002587583333333327,
+        "graph": 0.0,
+        "other": -0.06151609166666662
+      },
+      "largest_family_gap": {
+        "family": "gemm",
+        "engine_minus_vllm_ms": 3.4464777916666325
+      }
+    },
+    {
+      "batch": 8,
+      "compare": {
+        "engine_decode_tokens_per_s": 741.63104138349,
+        "hf_decode_tokens_per_s": 342.73791902591387,
+        "vllm_decode_tokens_per_s": 704.1853997491515,
+        "vllm_mode": "graphs",
+        "ratio_to_vllm": 1.0531758279107712,
+        "engine_itl_p50_s": 0.010787034999339085,
+        "vllm_itl_p50_s": 0.011360644516131405
+      },
+      "engine": {
+        "batch": 8,
+        "pages": 88,
+        "graphs": true,
+        "running": 1,
+        "steps": 8,
+        "busy_ms_per_step": 13.781209625000034,
+        "families_ms_per_step": {
+          "gemm": 12.900852750000032,
+          "attention": 0.4906548750000009,
+          "norm": 0.10118162500000029,
+          "rope": 0.05706187499999999,
+          "elementwise": 0.20307949999999958,
+          "memcpy": 0.015131374999999997,
+          "graph": 0.0,
+          "other": 0.013247624999999997
+        },
+        "families": {
+          "gemm": {
+            "busy_ms_per_step": 12.900852750000032,
+            "launches_per_step": 397.375
+          },
+          "attention": {
+            "busy_ms_per_step": 0.4906548750000009,
+            "launches_per_step": 99.0
+          },
+          "norm": {
+            "busy_ms_per_step": 0.10118162500000029,
+            "launches_per_step": 67.375
+          },
+          "rope": {
+            "busy_ms_per_step": 0.05706187499999999,
+            "launches_per_step": 33.0
+          },
+          "elementwise": {
+            "busy_ms_per_step": 0.20307949999999958,
+            "launches_per_step": 139.125
+          },
+          "memcpy": {
+            "busy_ms_per_step": 0.015131374999999997,
+            "launches_per_step": 12.375
+          },
+          "graph": {
+            "busy_ms_per_step": 0.0,
+            "launches_per_step": 0.0
+          },
+          "other": {
+            "busy_ms_per_step": 0.013247624999999997,
+            "launches_per_step": 1.0
+          }
+        },
+        "top_kernels": [
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms_per_step": 6.248820750000009,
+            "launches_per_step": 165.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s16816gemm_bf16_64x64_ldg8_f2f_stages_64x5_tn",
+            "busy_ms_per_step": 5.719243250000001,
+            "launches_per_step": 66.0
+          },
+          {
+            "family": "gemm",
+            "name": "void gemv2T_kernel_val",
+            "busy_ms_per_step": 0.6623523750000001,
+            "launches_per_step": 1.375
+          },
+          {
+            "family": "attention",
+            "name": "_paged_decode",
+            "busy_ms_per_step": 0.4178799999999997,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cublasLt::splitKreduce_kernel",
+            "busy_ms_per_step": 0.27043637499999973,
+            "launches_per_step": 165.0
+          },
+          {
+            "family": "norm",
+            "name": "_rms_norm",
+            "busy_ms_per_step": 0.10118162500000029,
+            "launches_per_step": 67.375
+          },
+          {
+            "family": "elementwise",
+            "name": "void at::native::vectorized_elementwise_kernel",
+            "busy_ms_per_step": 0.0806848750000002,
+            "launches_per_step": 66.0
+          },
+          {
+            "family": "elementwise",
+            "name": "void at::native::vectorized_elementwise_kernel",
+            "busy_ms_per_step": 0.05939600000000018,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "rope",
+            "name": "_rope_qk",
+            "busy_ms_per_step": 0.05706187499999999,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "elementwise",
+            "name": "void at::native::vectorized_elementwise_kernel",
+            "busy_ms_per_step": 0.04805937499999989,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "attention",
+            "name": "_merge_splits",
+            "busy_ms_per_step": 0.037502750000000015,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "attention",
+            "name": "_scatter_kv",
+            "busy_ms_per_step": 0.035272124999999974,
+            "launches_per_step": 33.0
+          },
+          {
+            "family": "other",
+            "name": "void at::native::reduce_kernel",
+            "busy_ms_per_step": 0.013247624999999997,
+            "launches_per_step": 1.0
+          },
+          {
+            "family": "memcpy",
+            "name": "Memcpy DtoD (Device -> Device)",
+            "busy_ms_per_step": 0.007463750000000002,
+            "launches_per_step": 6.0
+          },
+          {
+            "family": "memcpy",
+            "name": "Memcpy HtoD (Pinned -> Device)",
+            "busy_ms_per_step": 0.00593975,
+            "launches_per_step": 4.375
+          },
+          {
+            "family": "elementwise",
+            "name": "void at::native::index_elementwise_kernel",
+            "busy_ms_per_step": 0.005639875,
+            "launches_per_step": 2.75
+          }
+        ],
+        "syncs": {
+          "cudaDeviceSynchronize": 3,
+          "cudaStreamSynchronize": 16
+        },
+        "device_to_host": {
+          "Memcpy DtoH (Device -> Pageable)": 8
+        },
+        "device_to_host_count": 8,
+        "device_to_host_per_step": 1.0
+      },
+      "vllm": {
+        "batch": 8,
+        "enforce_eager": false,
+        "steps": 30,
+        "short_tokens": 2,
+        "long_tokens": 32,
+        "attention_backend": "FLASH_ATTN (log; FlashInfer cubins missing)",
+        "busy_ms_per_step": 13.40038886666671,
+        "families_ms_per_step": {
+          "gemm": 11.720006833333384,
+          "attention": 1.351545933333327,
+          "norm": 0.1428449999999988,
+          "rope": 0.0,
+          "elementwise": 0.09036573333333349,
+          "memcpy": 0.01489146666666665,
+          "graph": 0.0,
+          "other": 0.08073390000000012
+        },
+        "families": {
+          "gemm": {
+            "busy_ms_per_step": 11.720006833333384,
+            "launches_per_step": 121.0
+          },
+          "attention": {
+            "busy_ms_per_step": 1.351545933333327,
+            "launches_per_step": 48.0
+          },
+          "norm": {
+            "busy_ms_per_step": 0.1428449999999988,
+            "launches_per_step": 49.0
+          },
+          "rope": {
+            "busy_ms_per_step": 0.0,
+            "launches_per_step": 0.0
+          },
+          "elementwise": {
+            "busy_ms_per_step": 0.09036573333333349,
+            "launches_per_step": 29.9
+          },
+          "memcpy": {
+            "busy_ms_per_step": 0.01489146666666665,
+            "launches_per_step": 6.0
+          },
+          "graph": {
+            "busy_ms_per_step": 0.0,
+            "launches_per_step": 0.0
+          },
+          "other": {
+            "busy_ms_per_step": 0.08073390000000012,
+            "launches_per_step": 33.0
+          }
+        },
+        "top_kernels_in_long_generate": [
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms": 136.73159599999994,
+            "launches": 744.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s16816gemm_bf16_64x64_sliced1x2_ldg8_f2f_stages_64x6_tn",
+            "busy_ms": 81.90411100000003,
+            "launches": 744.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms": 47.552993000000015,
+            "launches": 744.0
+          },
+          {
+            "family": "attention",
+            "name": "void flash::flash_fwd_splitkv_kernel",
+            "busy_ms": 36.67297900000001,
+            "launches": 744.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cutlass::Kernel2",
+            "busy_ms": 33.429093,
+            "launches": 48.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s16816gemm_bf16_64x64_ldg8_f2f_stages_64x5_tn",
+            "busy_ms": 17.912969000000015,
+            "launches": 744.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_64x3_tn",
+            "busy_ms": 16.661828,
+            "launches": 32.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s1688gemm_bf16_128x128_ldg8_f2f_stages_32x1_tn",
+            "busy_ms": 10.039245999999999,
+            "launches": 24.0
+          },
+          {
+            "family": "gemm",
+            "name": "void cublasLt::splitKreduce_kernel",
+            "busy_ms": 3.978868000000008,
+            "launches": 744.0
+          },
+          {
+            "family": "gemm",
+            "name": "ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_32x5_tn",
+            "busy_ms": 3.3895009999999997,
+            "launches": 24.0
+          },
+          {
+            "family": "attention",
+            "name": "void vllm::reshape_and_cache_flash_kernel",
+            "busy_ms": 2.4155939999999982,
+            "launches": 768.0
+          },
+          {
+            "family": "elementwise",
+            "name": "triton_poi_fused_mul_silu_slice_1",
+            "busy_ms": 2.410210999999994,
+            "launches": 768.0
+          },
+          {
+            "family": "norm",
+            "name": "triton_red_fused_fused_add_rms_norm_2",
+            "busy_ms": 2.320690000000007,
+            "launches": 768.0
+          },
+          {
+            "family": "norm",
+            "name": "triton_red_fused_fused_add_rms_norm_0",
+            "busy_ms": 1.8833810000000006,
+            "launches": 768.0
+          },
+          {
+            "family": "other",
+            "name": "triton_poi_fused_add_cat_index_select_mul_split_split_with_sizes_sub_unsqueeze_view_3",
+            "busy_ms": 1.7217309999999924,
+            "launches": 736.0
+          },
+          {
+            "family": "attention",
+            "name": "void flash::flash_fwd_splitkv_kernel",
+            "busy_ms": 1.4578049999999998,
+            "launches": 24.0
+          }
+        ],
+        "syncs_in_long_generate": {
+          "aten::item": 32,
+          "cudaDeviceSynchronize": 1,
+          "cudaEventSynchronize": 32
+        },
+        "device_to_host_in_long_generate": {
+          "Memcpy DtoH (Device -> Pinned)": 64
+        },
+        "device_to_host_count_in_long_generate": 64,
+        "short_busy_ms": 0.0,
+        "long_busy_ms": 402.0116660000013
+      },
+      "family_delta_ms_per_step": {
+        "gemm": 1.180845916666648,
+        "attention": -0.8608910583333262,
+        "norm": -0.04166337499999852,
+        "rope": 0.05706187499999999,
+        "elementwise": 0.11271376666666609,
+        "memcpy": 0.00023990833333334752,
+        "graph": 0.0,
+        "other": -0.06748627500000012
+      },
+      "largest_family_gap": {
+        "family": "gemm",
+        "engine_minus_vllm_ms": 1.180845916666648
+      }
+    }
+  ],
+  "reading": "Compare decode tokens/s stay in the compare file; this profile only explains where a step goes. Profiler absolute ms are higher than wall ITL, especially on the engine; family deltas are the signal. Verdict: the batch-1 gap is GEMM (weight matmuls), not attention. vLLM spends more of decode in gemv2T / inductor cutlass shapes; this engine's graph still launches ampere_bf16 and cutlass Kernel2 matmuls from torch.matmul. Triton _paged_decode and vLLM FLASH_ATTN splitkv are both well under 0.5 ms at batch 1. At batch 8 the gemm gap shrinks and FLASH_ATTN grows past this engine's paged decode, which matches the compare file where the engine is slightly ahead. Batch 1: compare ratio 0.926 (94.6 / 102.1 tok/s, wall ITL delta +0.782 ms). Profile busy 14.204 vs 10.448 ms/step. Largest family gap: gemm (+3.446 ms, engine gemm 13.311 / attn 0.500, vLLM gemm 9.865 / attn 0.327). vLLM attention backend: FLASH_ATTN (log; FlashInfer cubins missing). Batch 8: compare ratio 1.053 (741.6 / 704.2 tok/s, wall ITL delta -0.574 ms). Profile busy 13.781 vs 13.400 ms/step. Largest family gap: gemm (+1.181 ms, engine gemm 12.901 / attn 0.491, vLLM gemm 11.720 / attn 1.352). vLLM attention backend: FLASH_ATTN (log; FlashInfer cubins missing)."
+}

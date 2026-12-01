@@ -5,7 +5,7 @@ export TQDM_DISABLE := 1
 
 VLLM_PY ?= .venv-vllm/bin/python
 
-.PHONY: check bringup bench-bandwidth bench-profile bench-baseline bench-paged bench-prefix bench-fusion bench-chunked bench-graph bench-engine-graph probe-vllm bench-compare
+.PHONY: check bringup bench-bandwidth bench-profile bench-baseline bench-paged bench-prefix bench-fusion bench-chunked bench-graph bench-engine-graph probe-vllm bench-compare bench-gap-profile
 
 check:
 	$(PY) tests/unit/paged_attn.py
@@ -71,3 +71,7 @@ probe-vllm:
 # Engine + HF in .venv, vLLM in .venv-vllm. One results JSON under bench/results/.
 bench-compare:
 	$(PY) bench/e2e/compare.py
+
+# Kernel-family profile of the compare gap. Needs .venv-vllm and 2026-12-01-compare.json.
+bench-gap-profile:
+	$(PY) bench/e2e/gap_profile.py
