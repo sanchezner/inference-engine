@@ -5,7 +5,7 @@ export TQDM_DISABLE := 1
 
 VLLM_PY ?= .venv-vllm/bin/python
 
-.PHONY: check bringup bench-bandwidth bench-profile bench-baseline bench-paged bench-prefix bench-fusion bench-chunked bench-graph bench-engine-graph probe-vllm
+.PHONY: check bringup bench-bandwidth bench-profile bench-baseline bench-paged bench-prefix bench-fusion bench-chunked bench-graph bench-engine-graph probe-vllm bench-compare
 
 check:
 	$(PY) tests/unit/paged_attn.py
@@ -67,3 +67,7 @@ bench-engine-graph:
 # Keep the script under bench/e2e/: a file named profile.py in bench/ shadows stdlib profile.
 probe-vllm:
 	$(VLLM_PY) bench/e2e/probe_vllm.py
+
+# Engine + HF in .venv, vLLM in .venv-vllm. One results JSON under bench/results/.
+bench-compare:
+	$(PY) bench/e2e/compare.py
