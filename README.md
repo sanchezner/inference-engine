@@ -8,6 +8,8 @@ Python (on the CPU) handles scheduling and memory bookkeeping, and the model mat
 
 For the sake of learning, every path is checked against Hugging Face as a reference and benchmarked against it on the same GPU.
 
+I used a lot of AI for this project. You can check out how in [docs/AI_DISCLOSURE.md](docs/AI_DISCLOSURE.md). I'll also be writing more documentation in `/docs` soon.
+
 ## Scope
 
 **Models**: Llama-architecture decoder-only models; the engine runs SmolLM2-135M and SmolLM2-1.7B. The 135M is small enough to check on CPU and the 1.7B is large enough to show how ~~bad~~ good my kernels are. It also uses full multi-head attention, so its KV cache is pretty big per token.
@@ -16,7 +18,7 @@ For the sake of learning, every path is checked against Hugging Face as a refere
 
 **Precision**: bf16 for serving, and fp32 wherever bf16 would round the answer (so attention softmax, RoPE, RMSNorm) and for matching HF token for token.
 
-**What's built**: model forward pass, paged KV cache and prefix cache, scheduler behind `EngineCore`, and two Triton kernels (decode attention that reads K and V directly from pages and a cache write that scatters new K and V into pages in one launch).
+**What's built**: model forward pass, paged KV cache and prefix cache, scheduler behind `EngineCore`, CUDA-graph decode, and two Triton kernels (decode attention that reads K and V directly from pages and a cache write that scatters new K and V into pages in one launch).
 
 **"from scratch"**: you won't find a single `import transformers` in the engine, I promise. The config is parsed from `config.json` and weights load from safetensors. You may or may not find tensors and matmuls to come from PyTorch and cuBLAS... and that prefill attention uses PyTorch's dot product attention, but that's it... *for now*.
 
