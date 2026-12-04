@@ -4,7 +4,7 @@ I used AI coding assistants (mainly Cursor) heavily on this project, and most of
 
 ## Why disclose this
 
-For a project at this scale, it felt inappropriate to let readers assume if this was an act of pure heroics or pure AI generation; neither of them are correct. I believe the interesting part of this project is how I came to the decisions I made (paging vs gather, what I measure, when a kernel is worth writing, what to leave to cuBLAS, etc.). It was just exercised with a very (very) fast assistant who typed out the first draft.
+For a project of this scale, it felt inappropriate to let readers assume if this was an act of pure heroics or pure AI generation; neither of them are correct. I believe the interesting part of this project is how I came to the decisions I made (paging vs gather, what I measure, when a kernel is worth writing, what to leave to cuBLAS, etc.). It was just exercised with a very (very) fast assistant who typed out the first draft.
 
 ## My part
 
